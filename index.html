@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>R/T Secure Gmail Access</title><style>*{box-sizing:border-box}body{margin:0;background:#eef2fa;color:#13223d;font:15px Arial,sans-serif}header{background:#0b1937;color:#e8b65d;padding:22px;font:italic bold 29px Georgia}main{max-width:900px;margin:auto;padding:18px}.card{background:white;border:1px solid #d7e0ef;border-radius:12px;padding:20px;margin:14px 0}.notice{background:#fff3d6;padding:12px;border-radius:8px}button{border:0;background:#102b58;color:white;border-radius:8px;padding:11px 14px;cursor:pointer}button.gold{background:#dca953;color:#15233d;font-weight:bold}input{padding:11px;border:1px solid #c9d3e5;border-radius:8px;width:100%;max-width:370px}label{display:block;font-weight:bold;margin:10px 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.hidden{display:none}.status{white-space:pre-wrap;color:#176139}table{border-collapse:collapse;width:100%}td,th{padding:10px;text-align:left;border-bottom:1px solid #e4eaf3}th{background:#edf2fb}.scroll{overflow:auto}</style></head><body><header>R/T Management</header><main><h2>Google Account Access</h2><p class="notice">This module grants access to its own secure user area. Inventory and production records are NOT yet migrated from browser storage into the shared database.</p><section class="card" id="login"><h3>Sign in with Google</h3><button class="gold" id="signin">Continue with Google</button></section><section class="card hidden" id="account"><h3>Account</h3><p id="who"></p><p id="accessStatus" class="status"></p><button id="signout">Sign Out</button></section><section class="card hidden" id="ownerPanel"><h3>Owner: Give Gmail Access</h3><p>Only the owner can approve or remove another Gmail. Maximum 11 invited accounts plus owner.</p><label>Gmail Address<input id="newEmail" type="email" placeholder="someone@gmail.com"></label><button id="add" class="gold">Give Access</button><p id="message" class="status" aria-live="polite"></p><div class="scroll"><table><thead><tr><th>Approved Gmail</th><th>Added</th><th>Action</th></tr></thead><tbody id="rows"></tbody></table></div></section></main><script src="./config.js"></script><script type="module">
+import {createClient} from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+const $=id=>document.getElementById(id), cfg=window.RT_CONFIG;
+if(!cfg || cfg.supabaseUrl.includes('YOUR_PROJECT') || cfg.supabaseAnonKey.includes('YOUR_SUPABASE')){
+ $('login').innerHTML='<h3>Setup required</h3><p>Fill config.js with your Supabase URL and publishable key. Configure Google OAuth and run schema.sql.</p>';
+}else{
+ const supabase=createClient(cfg.supabaseUrl,cfg.supabaseAnonKey);
+ const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const err=e=>e?.message||'Something went wrong';
+ async function refresh(){
+  const {data:{user}}=await supabase.auth.getUser();
+  $('login').classList.toggle('hidden',!!user);$('account').classList.toggle('hidden',!user);$('ownerPanel').classList.add('hidden');
+  if(!user)return;
+  $('who').textContent=user.email||'Signed in';
+  const {data,error}=await supabase.rpc('rt_my_access');
+  if(error){$('accessStatus').textContent=err(error);return}
+  const a=data?.[0];$('accessStatus').textContent=a?.allowed?'Access approved.':'Access not approved. Ask the owner to add your Gmail.';
+  if(a?.owner){$('ownerPanel').classList.remove('hidden');await list()}
+ }
+ async function list(){const {data,error}=await supabase.rpc('rt_list_access');if(error){$('message').textContent=err(error);return}
+  $('rows').innerHTML=(data||[]).map(r=>`<tr><td>${esc(r.email)}</td><td>${esc(new Date(r.added_at).toLocaleDateString())}</td><td><button data-remove="${esc(r.email)}">Remove</button></td></tr>`).join('')||'<tr><td colspan="3">No approved Gmail accounts yet.</td></tr>';
+  document.querySelectorAll('[data-remove]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('Remove access for '+b.dataset.remove+'?'))return;const {error}=await supabase.rpc('rt_remove_access',{old_email:b.dataset.remove});$('message').textContent=error?err(error):'Access removed';await list()}));
+ }
+ $('signin').addEventListener('click',async()=>{const {error}=await supabase.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});if(error)alert(err(error))});
+ $('signout').addEventListener('click',async()=>{await supabase.auth.signOut();await refresh()});
+ $('add').addEventListener('click',async()=>{const email=$('newEmail').value.trim().toLowerCase();if(!/^[^\s@]+@gmail\.com$/.test(email)){$('message').textContent='Valid Gmail required';return}const {error}=await supabase.rpc('rt_add_access',{new_email:email});$('message').textContent=error?err(error):'Access approved for '+email;if(!error){$('newEmail').value='';await list()}});
+ supabase.auth.onAuthStateChange(()=>setTimeout(refresh,0));refresh();
+}
+</script></body></html>
